@@ -1014,11 +1014,13 @@
         }
         var shifts = await api('/api/shifts?date=' + encodeURIComponent(date));
         var s = shifts && shifts[0] ? shifts[0] : null;
-        if (!s) {
-          // Sin jornada: entrada del día. La hora se precarga con la actual
-          // y la ubicación se captura del teléfono (si da permiso).
-          var entryGeo = null;
-          stateEl.innerHTML = '<div class="steps"><span class="step active">1 · Empezar</span><span class="step">2 · Cerrar</span><span class="step">3 · Listo</span></div>' + '<form id="day-start-form" class="row">' + taxiSelect(user.taxi_id) +
+        // Formulario de entrada del día (v17): se usa tanto cuando no hay
+        // jornada como para empezar un segundo turno el mismo día después
+        // de cerrar el primero. La hora de entrada es siempre la actual
+        // (v14) y el km se precarga con el último cierre del taxi (v16:
+        // propio o de otro chofer, con su cartel correspondiente).
+        function startFormHtml() {
+          return '<div class="steps"><span class="step active">1 · Empezar</span><span class="step">2 · Cerrar</span><span class="step">3 · Listo</span></div>' + '<form id="day-start-form" class="row">' + taxiSelect(user.taxi_id) +
             '<label>Hora de entrada <input name="entry_time" type="time" value="' + nowTimeLocal() + '" required></label>' +
             '<label>Km del auto <input name="entry_km" type="number" step="0.01" min="0" required></label>' +
             '<button type="submit">Empezar día</button></form>' +
@@ -1026,14 +1028,17 @@
             '<div id="relevo-box"></div>' +
             '<p class="muted" id="day-geo-status">Detectando ubicación…</p>' +
             '<p class="muted">Al entrar, cargá la hora y el kilometraje con el que agarrás el auto.</p>';
+        }
+        function wireStartForm() {
+          var entryGeo = null;
           // Relevo: al cambiar el taxi, y al renderizar si ya hay uno
           // preseleccionado (taxi asignado del chofer), buscar el último
-          // cierre de otro chofer en el día seleccionado para ese taxi y
-          // precargar con él. Solo defaults editables; si no hay cierre,
-          // nada cambia y el cartel queda vacío. El aviso de taxi con
-          // jornada ABIERTA sigue aparte, en el submit (confirm), sin tocar.
-          // El contador relevoSeq descarta respuestas viejas si el chofer
-          // cambia de taxi varias veces seguidas antes de que respondan.
+          // cierre del taxi y precargar con él. Solo defaults editables;
+          // si no hay cierre, nada cambia y el cartel queda vacío. El
+          // aviso de taxi con jornada ABIERTA sigue aparte, en el submit
+          // (confirm), sin tocar. El contador relevoSeq descarta
+          // respuestas viejas si el chofer cambia de taxi varias veces
+          // seguidas antes de que respondan.
           var startForm = document.getElementById('day-start-form');
           var relevoBox = document.getElementById('relevo-box');
           var relevoSeq = 0;
@@ -1137,6 +1142,12 @@
               load();
             } catch (e) { showMessage(e.message, 'error'); }
           });
+        }
+        if (!s) {
+          // Sin jornada: entrada del día. La hora se precarga con la actual
+          // y la ubicación se captura del teléfono (si da permiso).
+          stateEl.innerHTML = startFormHtml();
+          wireStartForm();
         } else if (!s.exit_time && s.exit_km === null) {
           // Jornada abierta: botón para cerrar el día. Hora actual precargada
           // y ubicación de salida del teléfono (si da permiso).
@@ -1248,12 +1259,32 @@
           }
           stateEl.innerHTML = '<div class="steps"><span class="step done">1 · Empezar</span><span class="step done">2 · Cerrar</span><span class="step active">3 · Listo</span></div>' +
             '<p><strong>Día cerrado.</strong>' + (shifts.length > 1 ? ' ' + shifts.length + ' turnos este día.' : '') + '</p>' +
-            closedBlocks.join('');
+            closedBlocks.join('') +
+            (user.role === 'driver'
+              ? '<div id="day-again"><p><strong>¿Salís de nuevo?</strong></p>' +
+                '<p class="muted">Si volvés a salir hoy, empezá otro turno con la hora y el kilometraje de ahora.</p>' +
+                '<button type="button" id="day-start-again-btn">Empezar otro turno</button></div>' +
+                '<div id="day-start-again"></div>'
+              : '');
           stateEl.querySelectorAll('[data-edit-shift]').forEach(function (btn) {
             btn.addEventListener('click', function () {
               var sh = shifts.find(function (x) { return String(x.id) === btn.getAttribute('data-edit-shift'); });
               if (sh) showEditForm(sh);
             });
+          });
+          // Segundo turno el mismo día (v17): después de cerrar, el chofer
+          // puede volver a salir sin cambiar la fecha. El formulario es el
+          // mismo de siempre (relevo, aviso de km, confirm de taxi abierto)
+          // y al enviar se recarga la vista con el turno abierto.
+          var againBtn = document.getElementById('day-start-again-btn');
+          if (againBtn) againBtn.addEventListener('click', function () {
+            var box = document.getElementById('day-start-again');
+            var wrap = document.getElementById('day-again');
+            if (!box) return;
+            box.innerHTML = startFormHtml();
+            if (wrap) wrap.style.display = 'none';
+            wireStartForm();
+            box.scrollIntoView();
           });
         }
       } catch (e) { stateEl.innerHTML = '<p class="error">' + esc(e.message) + '</p>'; }
