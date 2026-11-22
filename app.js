@@ -928,23 +928,31 @@
   // Después del cierre se muestra el resumen del día.
 
   // Relevo al empezar el día (ver renderDay, rama sin jornada).
-  // relevo: { driver_name, exit_time, exit_km } del último cierre de otro
-  // chofer hoy en el taxi elegido, o null. Solo precarga: el chofer puede
-  // corregir hora y km antes de enviar; nunca se envía nada por sí solo.
+  // relevo: { driver_name, exit_time, exit_km, is_mine } del último cierre
+  // del taxi elegido, sea de quien sea (v16: antes se excluía el propio
+  // cierre y se comparaba contra el cierre anterior de otro chofer, lo que
+  // daba avisos falsos de km a quien se quedaba con el taxi dos días
+  // seguidos). Solo precarga: el chofer puede corregir hora y km antes de
+  // enviar; nunca se envía nada por sí solo.
   // tocado: { time, km } — si el chofer ya escribió en un campo, ese
   // campo NO se precarga (nunca se pisa lo que ya escribió).
   function relevoBanner(relevo) {
     if (!relevo || !relevo.driver_name) return '';
-    // Si el cierre del compañero no fue hoy (turno de noche que cerró de
-    // madrugada o ayer a la tarde), se muestra la fecha para no confundir.
+    // Si el cierre no fue hoy (turno de noche que cerró de madrugada o
+    // ayer a la tarde), se muestra la fecha para no confundir.
     var cuando = (relevo.exit_date && relevo.exit_date !== todayLocal()) ? ' (cierre del ' + esc(relevo.exit_date) + ')' : '';
+    if (relevo.is_mine) {
+      return '<p class="muted" id="relevo-banner">Tu último cierre en este taxi: ' + esc(relevo.exit_km) +
+        ' km a las ' + esc(String(relevo.exit_time).slice(0, 5)) + cuando +
+        '. Se precargó ese km de entrada; la hora es la actual y podés corregirla.</p>';
+    }
     return '<p class="muted" id="relevo-banner">Relevo de ' + esc(relevo.driver_name) +
       ' · El taxi quedó con ' + esc(relevo.exit_km) + ' km a las ' + esc(String(relevo.exit_time).slice(0, 5)) + cuando +
       '. Se precargó el km de entrada; la hora es la actual y podés corregirla.</p>';
   }
   // Relevo: se precarga SOLO el km de entrada con el km del cierre
-  // anterior (el km es del auto). La hora de entrada NUNCA se copia del
-  // cierre anterior: es la hora actual, cuando el chofer recibe el auto
+  // anterior (el km es del auto, sea el cierre propio o de otro chofer —
+  // v16). La hora de entrada NUNCA se copia del cierre anterior: es la
   // (v14, Nov 2026: copiar la hora del cierre le ponía, por ejemplo,
   // 20:00 de entrada a quien abría a la mañana).
   function relevoPrefill(form, relevo, tocado) {

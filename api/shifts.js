@@ -166,19 +166,23 @@ module.exports = async function handler(req, res) {
       return;
     }
     // Último cierre de un taxi (?last_closed_taxi=<id>). Lo usa el
-    // relevo al empezar el día: si otro chofer ya cerró en ese taxi, el
-    // que empieza precarga hora y km de entrada con ese cierre y ve
-    // "Relevo de [nombre]". Sin filtro de fecha: el cierre del compañero
+    // relevo al empezar el día: el que empieza precarga el km de entrada
+    // con ese cierre y ve de quién fue. Sin filtro de fecha: el cierre
     // de anoche quedó guardado con la fecha de ayer y de madrugada sigue
     // siendo el último estado del taxi. Devuelve SOLO nombre, hora y km
     // de cierre (más la fecha de inicio del turno, para mostrar "ayer"):
     // nunca montos, viajes, gastos ni datos de otros días. Cerrada = con
     // hora y km de cierre (sin ellos no hay nada que precargar).
     // "Última" = mayor fecha de inicio del turno, luego mayor hora de
-    // cierre (desempate por id mayor). Para el chofer se excluye su
-    // propio turno: si el último cierre es suyo, no hay relevo y
-    // devuelve null. El parámetro ?date= se acepta por compatibilidad
-    // pero ya no filtra.
+    // cierre (desempate por id mayor). La referencia es el último cierre
+    // DEL TAXI, sea de quien sea: antes se excluía el propio cierre del
+    // chofer y se devolvía el cierre anterior de otro chofer, así que a
+    // quien se quedaba con el taxi dos días seguidos le saltaba un aviso
+    // falso de km (Gustavo, Piria 29, 21/11: +102 km contra el cierre de
+    // Daniel M del 19/11, cuando su propio cierre del 20/11 estaba a
+    // solo 2 km). El front distingue con is_mine: si el cierre es del
+    // mismo chofer no hay "Relevo de...", solo se precarga su km.
+    // El parámetro ?date= se acepta por compatibilidad pero ya no filtra.
     if (req.query && req.query.last_closed_taxi) {
       const taxiId = Number(req.query.last_closed_taxi);
       if (!taxiId) {
@@ -189,15 +193,11 @@ module.exports = async function handler(req, res) {
       // Sin la migración v11 (exit_date) se usa la versión vieja: mismo
       // último cierre, sin fecha de cierre. El relevo igual precarga.
       async function runLastClosed(withExitDate) {
-        let lastSql = 'SELECT u.name AS driver_name, s.exit_time, s.exit_km, s.shift_date' +
+        let lastSql = 'SELECT u.name AS driver_name, s.driver_id, s.exit_time, s.exit_km, s.shift_date' +
           (withExitDate ? ', s.exit_date' : '') +
           ` FROM day_shifts s JOIN users u ON u.id = s.driver_id
         WHERE s.company_id = $1 AND s.taxi_id = $2 AND s.exit_km IS NOT NULL AND s.exit_time IS NOT NULL`;
         const p = params.slice();
-        if (user.role === 'driver') {
-          p.push(user.id);
-          lastSql += ' AND s.driver_id <> $' + p.length;
-        }
         lastSql += withExitDate
           ? ' ORDER BY s.shift_date DESC, s.exit_date DESC NULLS LAST, s.exit_time DESC, s.id DESC LIMIT 1'
           : ' ORDER BY s.shift_date DESC, s.exit_time DESC, s.id DESC LIMIT 1';
@@ -216,6 +216,7 @@ module.exports = async function handler(req, res) {
       }
       res.status(200).json({
         driver_name: last.rows[0].driver_name,
+        is_mine: user.role === 'driver' && Number(last.rows[0].driver_id) === Number(user.id),
         exit_time: last.rows[0].exit_time,
         exit_km: last.rows[0].exit_km,
         shift_date: dateStr(last.rows[0].shift_date),
