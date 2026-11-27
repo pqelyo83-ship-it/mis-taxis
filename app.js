@@ -2091,7 +2091,8 @@
   // ---------- Detalle de liquidación de un chofer (solo admin) ----------
   // Tocar "Ver detalle" en la tarjeta de Liquidación abre los cierres
   // pendientes que forman el saldo: fecha, taxi, viajes, recaudado, lo
-  // que se queda el chofer, lo que entrega en efectivo y km recorridos.
+  // que se queda el chofer, lo que entrega en efectivo, km de entrada y
+  // de salida de cada día, y km recorridos.
   // Liquidación POR DÍA (v19, pedido del dueño Nov 2026: "no todo
   // junto"): cada cierre tiene una casilla; al tildar días, la cuenta
   // se va haciendo sola (total a liquidar de lo tildado) y el botón
@@ -2173,6 +2174,7 @@
       return '<div class="card">' + head +
         '<p>Viajes: ' + esc(c.trips_count) + ' · Total recaudado: <strong>' + money(c.total_collected) + '</strong></p>' +
         '<p>Se queda el chofer: ' + money(c.driver_keeps) + ' · Entrega en efectivo: <strong>' + money(c.handover_cash) + '</strong></p>' +
+        '<p>Entrada: ' + esc(s.entry_km) + ' km · Salida: ' + esc(s.exit_km) + ' km</p>' +
         (c.km_driven !== null && c.km_driven !== undefined ? '<p class="muted">Km recorridos: ' + esc(c.km_driven) + ' km</p>' : '') +
         '</div>';
     }).join('');
@@ -2259,7 +2261,7 @@
       var pct = maxHoy > 0 ? Math.round(total / maxHoy * 100) : 0;
       var perKm = (c.km_driven && Number(c.km_driven) > 0) ? money(total / Number(c.km_driven)) + '/km' : '—';
       var kmLine = (c.shift_entry_km !== null && c.shift_entry_km !== undefined)
-        ? ' · Entrada: ' + esc(c.shift_entry_km) + ' km' + ((c.km_driven !== null && c.km_driven !== undefined) ? ' · ' + esc(c.km_driven) + ' km recorridos' : '')
+        ? ' · Entrada: ' + esc(c.shift_entry_km) + ' km' + ((c.shift_exit_km !== null && c.shift_exit_km !== undefined) ? ' · Salida: ' + esc(c.shift_exit_km) + ' km' : '') + ((c.km_driven !== null && c.km_driven !== undefined) ? ' · ' + esc(c.km_driven) + ' km recorridos' : '')
         : '';
       var note = '';
       if (!c.shift_entry_time) note = ' · Sin jornada';
