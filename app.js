@@ -2850,7 +2850,7 @@
     var taxiOptions = '<option value="">Elegí el taxi…</option>' + taxis.map(function (t) {
       return '<option value="' + t.id + '">' + esc(t.identifier) + '</option>';
     }).join('');
-    contentEl.innerHTML = '<h2>Cierres del día (todos los choferes)</h2><form id="close-form" class="row">' +
+    contentEl.innerHTML = '<h2>Cierres del día (todos los choferes)</h2><div id="open-shifts-box"><p class="muted">Buscando turnos abiertos…</p></div><form id="close-form" class="row">' +
       '<label>Fecha <input name="date" type="date" value="' + todayLocal() + '" required></label>' +
       '<button type="submit">Ver cierres</button>' +
       '<label><input type="checkbox" id="close-pending-only"> Solo pendientes de liquidar</label></form><div id="close-result"></div>' +
@@ -2941,6 +2941,136 @@
         refreshShiftOptions();
       } catch (e) { showMessage(e.message, 'error'); }
     });
+    // Turnos abiertos — cierre por el dueño (v18): el dueño ve todos
+    // los turnos sin cerrar de su empresa, elige cuáles cerrar y ve la
+    // cuenta de cada uno antes de confirmar. Cada turno pide su km de
+    // cierre (el odómetro solo lo sabe quien tiene el auto): se
+    // precargan fecha y hora de ahora, el km se escribe a mano y se
+    // valida como en el cierre del chofer (no puede ser menor al de
+    // entrada). La cuenta es la misma de day-close (recaudado, se
+    // queda, gastos, entrega en efectivo). El cierre usa el mismo POST
+    // /api/shifts del cierre del chofer: el backend ya deja al admin
+    // cerrar cualquier turno de su empresa, así que no hace falta ruta
+    // nueva. El cierre queda marcado en Aclaraciones como "Cerrado por
+    // el dueño" (se conserva lo que el chofer haya escrito).
+    var openBox = document.getElementById('open-shifts-box');
+    var openShifts = [];
+    var openMoney = {};
+    async function loadOpenShifts() {
+      if (!openBox) return;
+      try {
+        var all = await api('/api/shifts');
+        openShifts = (all || []).filter(function (s) { return s.exit_km === null || s.exit_km === undefined; });
+        openShifts.sort(function (a, b) {
+          if (a.shift_date < b.shift_date) return -1;
+          if (a.shift_date > b.shift_date) return 1;
+          return (Number(a.id) || 0) - (Number(b.id) || 0);
+        });
+        openMoney = {};
+        for (var i = 0; i < openShifts.length; i++) {
+          try {
+            var cs = await api('/api/day-close?shift_id=' + encodeURIComponent(openShifts[i].id));
+            if (cs && cs.length) openMoney[openShifts[i].id] = cs[0];
+          } catch (e) { /* sin cuenta, igual se puede cerrar */ }
+        }
+        renderOpenShifts();
+      } catch (e) { openBox.innerHTML = '<p class="error">' + esc(e.message) + '</p>'; }
+    }
+    function openShiftRow(s) {
+      var c = openMoney[s.id];
+      var moneyHtml = c
+        ? '<p>Viajes: ' + esc(c.trips_count) + ' · Recaudado: <strong>' + money(c.total_collected) + '</strong> · Se queda el chofer: <strong>' + money(c.driver_keeps) + '</strong> · Gastos: ' + money(c.expenses) + '</p><p class="money-line">' + handoverCashLine(c, 'El dueño te debe') + '</p>'
+        : '<p class="muted">Sin cuenta todavía (sin viajes ni gastos).</p>';
+      var started = esc(s.shift_date) + (s.shift_date === todayLocal() ? ' (hoy)' : '');
+      return '<div class="card" data-open-shift="' + s.id + '"><p><label><input type="checkbox" class="open-shift-check" value="' + s.id + '"> <strong>' + esc(s.driver_name || '') + '</strong> · ' + started + ' · Taxi: <strong>' + esc(s.taxi_identifier || '—') + '</strong> · Entrada: ' + esc(String(s.entry_time || '').slice(0, 5)) + ' · ' + esc(s.entry_km) + ' km</label></p>' +
+        moneyHtml +
+        '<div class="row"><label>Fecha de cierre <input type="date" class="open-exit-date" value="' + todayLocal() + '" min="' + esc(s.shift_date) + '"></label>' +
+        '<label>Hora de cierre <input type="time" class="open-exit-time" value="' + nowTimeLocal() + '"></label>' +
+        '<label>Km de cierre <input type="number" step="0.01" min="0" class="open-exit-km" placeholder="Km del auto ahora"></label>' +
+        '<button type="button" class="secondary" data-close-one="' + s.id + '">Cerrar este día</button></div></div>';
+    }
+    function renderOpenShifts() {
+      if (!openShifts.length) {
+        openBox.innerHTML = '<h3>Turnos abiertos</h3><p class="muted">No hay turnos abiertos: todos los choferes cerraron su día.</p>';
+        return;
+      }
+      openBox.innerHTML = '<h3>Turnos abiertos (' + openShifts.length + ')</h3><p class="muted">Elegí los días a cerrar, poné el km de cierre de cada auto y la cuenta se ve antes de confirmar. Solo el efectivo entra al chofer; tarjeta, Uber y transferencias van a tu cuenta.</p>' +
+        openShifts.map(openShiftRow).join('') +
+        '<p><button type="button" id="open-close-selected">Cerrar seleccionados</button></p>';
+      openBox.querySelectorAll('[data-close-one]').forEach(function (btn) {
+        btn.addEventListener('click', function () { closeOpenShift(Number(btn.getAttribute('data-close-one')), true); });
+      });
+      var bulkBtn = document.getElementById('open-close-selected');
+      if (bulkBtn) bulkBtn.addEventListener('click', closeSelectedOpenShifts);
+    }
+    function openShiftInputs(shiftId) {
+      var card = openBox.querySelector('[data-open-shift="' + shiftId + '"]');
+      if (!card) return null;
+      return {
+        exit_date: card.querySelector('.open-exit-date').value,
+        exit_time: card.querySelector('.open-exit-time').value,
+        exit_km: card.querySelector('.open-exit-km').value,
+      };
+    }
+    function openShiftCloseBody(s, inp) {
+      var note = (s.note ? s.note + ' · ' : '') + 'Cerrado por el dueño';
+      return {
+        id: s.id,
+        driver_id: s.driver_id,
+        shift_date: s.shift_date,
+        taxi_id: s.taxi_id,
+        entry_time: s.entry_time,
+        entry_km: s.entry_km,
+        exit_date: inp.exit_date || todayLocal(),
+        exit_time: inp.exit_time || nowTimeLocal(),
+        exit_km: inp.exit_km,
+        note: note.slice(0, 1000),
+      };
+    }
+    async function closeOpenShift(shiftId, confirmOne) {
+      var s = openShifts.find(function (x) { return x.id === shiftId; });
+      if (!s) return;
+      var inp = openShiftInputs(shiftId);
+      if (!inp || inp.exit_km === '' || inp.exit_km === null) { showMessage('Falta el km de cierre de ' + (s.driver_name || '') + ' (' + (s.taxi_identifier || '') + ').', 'error'); return; }
+      if (!kmCierreValido(s.entry_km, inp.exit_km)) return;
+      var c = openMoney[shiftId];
+      if (confirmOne && c && !confirm('¿Cerrar el día de ' + s.driver_name + ' (' + s.shift_date + ')?\nEntrega en efectivo: ' + money(c.handover_net) + (c.handover_net < 0 ? ' (vos le debés)' : '') + '\nRecaudado: ' + money(c.total_collected))) return;
+      try {
+        await api('/api/shifts', 'POST', openShiftCloseBody(s, inp));
+        showMessage('Día de ' + s.driver_name + ' cerrado.', 'ok');
+        loadOpenShifts();
+        load();
+      } catch (e) { showMessage(e.message, 'error'); }
+    }
+    async function closeSelectedOpenShifts() {
+      var checked = Array.prototype.slice.call(openBox.querySelectorAll('.open-shift-check:checked')).map(function (cb) { return Number(cb.value); });
+      if (!checked.length) { showMessage('Elegí al menos un día para cerrar.', 'error'); return; }
+      var lines = [];
+      for (var i = 0; i < checked.length; i++) {
+        var s = openShifts.find(function (x) { return x.id === checked[i]; });
+        var inp = openShiftInputs(checked[i]);
+        if (!s || !inp || inp.exit_km === '' || inp.exit_km === null) { showMessage('Falta el km de cierre de ' + (s ? s.driver_name : '') + '.', 'error'); return; }
+        if (!kmCierreValido(s.entry_km, inp.exit_km)) return;
+        var c = openMoney[checked[i]];
+        lines.push((s.driver_name || '') + ' (' + s.shift_date + '): entrega en efectivo ' + (c ? money(c.handover_net) : '—'));
+      }
+      if (!confirm('¿Cerrar estos ' + checked.length + ' día(s)?\n' + lines.join('\n'))) return;
+      var ok = 0;
+      var failed = [];
+      for (var j = 0; j < checked.length; j++) {
+        var s2 = openShifts.find(function (x) { return x.id === checked[j]; });
+        var inp2 = openShiftInputs(checked[j]);
+        try {
+          await api('/api/shifts', 'POST', openShiftCloseBody(s2, inp2));
+          ok++;
+        } catch (e) { failed.push(s2.driver_name + ': ' + e.message); }
+      }
+      if (failed.length) showMessage('Se cerraron ' + ok + ' de ' + checked.length + '. Fallaron: ' + failed.join(' · '), 'error');
+      else showMessage('Se cerraron ' + ok + ' día(s).', 'ok');
+      loadOpenShifts();
+      load();
+    }
+    loadOpenShifts();
     load();
   }
 
