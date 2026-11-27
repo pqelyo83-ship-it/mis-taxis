@@ -2998,7 +2998,7 @@
         openShifts.map(openShiftRow).join('') +
         '<p><button type="button" id="open-close-selected">Cerrar seleccionados</button></p>';
       openBox.querySelectorAll('[data-close-one]').forEach(function (btn) {
-        btn.addEventListener('click', function () { closeOpenShift(Number(btn.getAttribute('data-close-one')), true); });
+        btn.addEventListener('click', function () { closeOpenShift(Number(btn.getAttribute('data-close-one'))); });
       });
       var bulkBtn = document.getElementById('open-close-selected');
       if (bulkBtn) bulkBtn.addEventListener('click', closeSelectedOpenShifts);
@@ -3027,14 +3027,12 @@
         note: note.slice(0, 1000),
       };
     }
-    async function closeOpenShift(shiftId, confirmOne) {
+    async function closeOpenShift(shiftId) {
       var s = openShifts.find(function (x) { return x.id === shiftId; });
       if (!s) return;
       var inp = openShiftInputs(shiftId);
       if (!inp || inp.exit_km === '' || inp.exit_km === null) { showMessage('Falta el km de cierre de ' + (s.driver_name || '') + ' (' + (s.taxi_identifier || '') + ').', 'error'); return; }
       if (!kmCierreValido(s.entry_km, inp.exit_km)) return;
-      var c = openMoney[shiftId];
-      if (confirmOne && c && !confirm('¿Cerrar el día de ' + s.driver_name + ' (' + s.shift_date + ')?\nEntrega en efectivo: ' + money(c.handover_net) + (c.handover_net < 0 ? ' (vos le debés)' : '') + '\nRecaudado: ' + money(c.total_collected))) return;
       try {
         await api('/api/shifts', 'POST', openShiftCloseBody(s, inp));
         showMessage('Día de ' + s.driver_name + ' cerrado.', 'ok');
@@ -3045,16 +3043,12 @@
     async function closeSelectedOpenShifts() {
       var checked = Array.prototype.slice.call(openBox.querySelectorAll('.open-shift-check:checked')).map(function (cb) { return Number(cb.value); });
       if (!checked.length) { showMessage('Elegí al menos un día para cerrar.', 'error'); return; }
-      var lines = [];
       for (var i = 0; i < checked.length; i++) {
         var s = openShifts.find(function (x) { return x.id === checked[i]; });
         var inp = openShiftInputs(checked[i]);
         if (!s || !inp || inp.exit_km === '' || inp.exit_km === null) { showMessage('Falta el km de cierre de ' + (s ? s.driver_name : '') + '.', 'error'); return; }
         if (!kmCierreValido(s.entry_km, inp.exit_km)) return;
-        var c = openMoney[checked[i]];
-        lines.push((s.driver_name || '') + ' (' + s.shift_date + '): entrega en efectivo ' + (c ? money(c.handover_net) : '—'));
       }
-      if (!confirm('¿Cerrar estos ' + checked.length + ' día(s)?\n' + lines.join('\n'))) return;
       var ok = 0;
       var failed = [];
       for (var j = 0; j < checked.length; j++) {
