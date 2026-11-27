@@ -3038,6 +3038,7 @@
         showMessage('Día de ' + s.driver_name + ' cerrado.', 'ok');
         loadOpenShifts();
         load();
+        refreshShiftOptions();
       } catch (e) { showMessage(e.message, 'error'); }
     }
     async function closeSelectedOpenShifts() {
@@ -3063,6 +3064,7 @@
       else showMessage('Se cerraron ' + ok + ' día(s).', 'ok');
       loadOpenShifts();
       load();
+      refreshShiftOptions();
     }
     loadOpenShifts();
     load();
