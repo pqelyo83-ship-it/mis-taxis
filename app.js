@@ -647,7 +647,7 @@
       var shiftLine = mine.shift_taxi
         ? '<p>Taxi: ' + esc(mine.shift_taxi) +
           (mine.shift_entry_time ? ' · Entrada: ' + esc(mine.shift_entry_time) + ' · ' + esc(mine.shift_entry_km) + ' km' : '') +
-          (mine.shift_exit_time ? ' · Salida: ' + esc(mine.shift_exit_time) + ' · ' + esc(mine.shift_exit_km) + ' km' : ' · Jornada abierta') + '</p>' +
+          ((mine.shift_exit_km !== null && mine.shift_exit_km !== undefined) ? ' · Salida: ' + (mine.shift_exit_time ? esc(mine.shift_exit_time) + ' · ' : '') + esc(mine.shift_exit_km) + ' km' : (mine.shift_exit_time ? ' · Salida: ' + esc(mine.shift_exit_time) : ' · Jornada abierta')) + '</p>' +
           (mine.km_driven !== null && mine.km_driven !== undefined ? '<p>Km recorridos: ' + esc(mine.km_driven) + ' km</p>' : '')
         : '<p class="muted">Sin jornada cargada para ese día.</p>';
       dayCard = '<div class="card"><h3>' + esc(effDate) + '</h3>' + shiftLine +
@@ -2903,7 +2903,10 @@
       var shiftLine = c.shift_taxi
         ? '<p>Taxi del día: ' + esc(c.shift_taxi) +
           (c.shift_entry_time ? ' · Entrada: ' + esc(c.shift_entry_time) + ' · ' + esc(c.shift_entry_km) + ' km' : '') +
-          (c.shift_exit_time ? ' · Salida: ' + ((c.exit_date && c.exit_date !== c.date) ? esc(c.exit_date) + ' ' : '') + esc(c.shift_exit_time) + ' · ' + esc(c.shift_exit_km) + ' km' : '') + '</p>' +
+          // La salida se muestra cuando hay km de cierre, aunque falte
+          // la hora de cierre (cierres viejos sin hora guardada): el km
+          // es el dato que el dueño mira. Sin km ni hora, no se muestra.
+          ((c.shift_exit_km !== null && c.shift_exit_km !== undefined) ? ' · Salida: ' + ((c.exit_date && c.exit_date !== c.date) ? esc(c.exit_date) + ' ' : '') + (c.shift_exit_time ? esc(c.shift_exit_time) + ' · ' : '') + esc(c.shift_exit_km) + ' km' : (c.shift_exit_time ? ' · Salida: ' + esc(c.shift_exit_time) : '')) + '</p>' +
           (c.km_driven !== null && c.km_driven !== undefined ? '<p>Km recorridos: ' + esc(c.km_driven) + ' km</p>' : '') +
           '<p>Recaudado por km: <strong>' + ((c.km_driven && Number(c.km_driven) > 0) ? money(Number(c.total_collected) / Number(c.km_driven)) + '/km' : '—') + '</strong></p>'
         : '<p class="muted">Sin jornada cargada para ese día.</p>';
