@@ -1212,7 +1212,11 @@
             ev.preventDefault();
             var f = ev.target;
             if (!kmCierreValido(s.entry_km, f.exit_km.value)) return;
-            if (checklistPendientes && checklistPendientes.total > 0 && !confirm(textoConfirmCierre(checklistPendientes))) return;
+            // Sin confirm() acá (v19): el aviso de pendientes ya se ve
+            // en la página (#day-close-checklist) y el confirm nativo
+            // trababa el botón en silencio en algunos navegadores — la
+            // misma lección que el cierre por el dueño (v18). El cierre
+            // sigue igual: los pendientes no bloquean, solo se avisan.
             var body = {
               id: s.id,
               shift_date: date,
