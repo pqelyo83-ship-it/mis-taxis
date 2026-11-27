@@ -125,12 +125,13 @@
     return '<p>Liquidación: <strong>Pendiente</strong></p>';
   }
 
-  // Botones de liquidación por día: ELIMINADOS (2026-10-29). El dueño
-  // ya no liquida por día ni por viaje: liquida el saldo acumulado de
-  // cada chofer, con un solo botón, en la página Liquidación (que
-  // reutiliza el mismo endpoint settle). Las líneas de estado por día
-  // (settlementLine) siguen visibles como información. El chofer nunca
-  // veía botones.
+  // Botones de liquidación por día en las tarjetas de Cierres:
+  // ELIMINADOS (2026-10-29). El dueño liquida el saldo acumulado de
+  // cada chofer en la página Liquidación, y desde v19 (2026-11-27)
+  // también puede elegir días ahí (casillas + cuenta en vivo en el
+  // detalle), con el mismo endpoint settle. Las líneas de estado por
+  // día (settlementLine) siguen visibles como información. El chofer
+  // nunca veía botones.
   function settlementButtons(c) {
     return '';
   }
@@ -2014,12 +2015,13 @@
   // ---------- Liquidación (solo admin) ----------
   // Una sola página para liquidar choferes: cada chofer tiene UN saldo
   // acumulado (los días en que te debe suman, los días en que vos le
-  // debés restan) y se liquida con un solo botón; al liquidar, el saldo
-  // vuelve a 0 y los días futuros arrancan limpios. No se liquida por
-  // día ni por viaje. Reutiliza loadPendingBalances y settleBalance
-  // (mismo cálculo y mismo bucle de marcas), sin cambios de backend.
-  // Si el cálculo de balances falla, no se ofrecen botones de liquidar
-  // (el raw sería desconocido); los cierres pendientes igual se listan.
+  // debés restan). Se puede liquidar todo el saldo con un solo botón,
+  // o entrar al detalle y elegir los días a liquidar (v19: casillas +
+  // cuenta en vivo de lo tildado). Reutiliza loadPendingBalances y
+  // settleBalance (mismo cálculo y mismo bucle de marcas), sin cambios
+  // de backend. Si el cálculo de balances falla, no se ofrecen botones
+  // de liquidar (el raw sería desconocido); los cierres pendientes
+  // igual se listan.
   async function renderLiquidacion() {
     contentEl.innerHTML = '<h2>Liquidación</h2><p class="muted">Cargando…</p>';
     var drivers = [];
@@ -2068,7 +2070,7 @@
         '<p>' + direction + '</p><p class="muted">' + countText + '</p>' + lastText + btn + detailBtn + '</div>';
     }).join('');
     contentEl.innerHTML = '<h2>Liquidación</h2>' +
-      '<p class="muted">Cada chofer tiene un solo saldo acumulado: los días en que te debe suman y los días en que vos le debés restan. Cuando liquidás, el saldo vuelve a 0 y los días futuros arrancan limpios. Solo se liquida acá, no por día ni por viaje.</p>' +
+      '<p class="muted">Cada chofer tiene un solo saldo acumulado: los días en que te debe suman y los días en que vos le debés restan. Podés liquidar todo el saldo, o entrar al detalle y elegir los días: al tildar días se va haciendo la cuenta de lo seleccionado.</p>' +
       (balancesOk ? '' : '<p class="error">No se pudieron calcular los balances. Los botones de liquidar están ocultos hasta recargar la página.</p>') +
       cards;
     contentEl.querySelectorAll('[data-settle-balance]').forEach(function (btn) {
@@ -2082,11 +2084,20 @@
   }
 
   // ---------- Detalle de liquidación de un chofer (solo admin) ----------
+  // ---------- Detalle de liquidación de un chofer (solo admin) ----------
   // Tocar "Ver detalle" en la tarjeta de Liquidación abre los cierres
   // pendientes que forman el saldo: fecha, taxi, viajes, recaudado, lo
   // que se queda el chofer, lo que entrega en efectivo y km recorridos.
-  // Desde acá también se liquida (mismo botón y misma confirmación); al
-  // liquidar se vuelve a la lista, ya con el saldo en 0.
+  // Liquidación POR DÍA (v19, pedido del dueño Nov 2026: "no todo
+  // junto"): cada cierre tiene una casilla; al tildar días, la cuenta
+  // se va haciendo sola (total a liquidar de lo tildado) y el botón
+  // "Liquidar seleccionados" marca solo esos días. El total es exacto:
+  // se simula la misma regla de saldo a favor que day-close (un día
+  // negativo tildado se marca "pagado" y deja de descontar de los días
+  // siguientes; un día positivo tildado se marca "recibido"). El botón
+  // "Liquidar todo" sigue existiendo para saldar el saldo completo.
+  // Sin cambios de backend: cada marca usa el endpoint settle por
+  // shift_id, en orden cronológico, como el bucle de settleBalance.
   async function renderLiquidacionDetalle(driverId, driverName, balance) {
     contentEl.innerHTML = '<h2>Liquidación · ' + esc(driverName) + '</h2><p class="muted">Cargando…</p>';
     var shifts = [];
@@ -2101,12 +2112,59 @@
     } catch (e) { rows = pending.map(function () { return null; }); }
     var direction = balance > 0 ? 'El chofer te debe ' + money(balance)
       : (balance < 0 ? 'Vos le debés ' + money(-balance) : 'Sin saldo pendiente');
+    // Cuenta en vivo de lo tildado (v19): simula el saldo a favor sobre
+    // los días pendientes en orden, con la misma regla que creditNets /
+    // day-close. Semilla: el saldo que entra a la secuencia (credit_before
+    // del primer día pendiente). Un día tildado con raw negativo se marca
+    // "pagado" y NO suma saldo; uno sin tildar sigue pendiente y sí suma.
+    // El total es la plata que se mueve al liquidar lo tildado.
+    function selectedTotal() {
+      var checked = [];
+      contentEl.querySelectorAll('.liq-day-check:checked').forEach(function (cb) { checked.push(Number(cb.value)); });
+      var credit = (rows[0] && rows[0].credit_before !== null && rows[0].credit_before !== undefined) ? Number(rows[0].credit_before) : 0;
+      var total = 0;
+      var unknown = false;
+      for (var i = 0; i < pending.length; i++) {
+        var c = rows[i];
+        if (!c) { if (checked.indexOf(pending[i].id) !== -1) unknown = true; continue; }
+        var raw = roundMoney(Number(c.handover_cash) || 0);
+        var isChecked = checked.indexOf(pending[i].id) !== -1;
+        var net = raw;
+        if (raw > 0 && credit > 0) {
+          var applied = Math.min(credit, raw);
+          credit = roundMoney(credit - applied);
+          net = roundMoney(raw - applied);
+        }
+        if (isChecked) total = roundMoney(total + net);
+        if (raw < 0 && !isChecked) credit = roundMoney(credit - raw);
+      }
+      return { total: total, count: checked.length, unknown: unknown };
+    }
+    function renderSelectedTotal() {
+      var bar = document.getElementById('liq-selected-total');
+      var btn = document.getElementById('liq-settle-selected');
+      if (!bar) return;
+      var st = selectedTotal();
+      if (st.count === 0) {
+        bar.innerHTML = '<p class="muted">Tildá los días que querés liquidar y acá se va haciendo la cuenta.</p>';
+      } else if (st.unknown) {
+        bar.innerHTML = '<p>A liquidar: <strong>' + st.count + ' día(s)</strong> · cuenta no disponible para uno de los días (reintentá).</p>';
+      } else {
+        var dir = st.total > 0 ? 'El chofer te debe ' + money(st.total)
+          : (st.total < 0 ? 'Vos le debés ' + money(-st.total) : 'Sin saldo a liquidar');
+        bar.innerHTML = '<p>A liquidar: <strong>' + st.count + ' día(s)</strong> · <strong>' + money(Math.abs(st.total)) + '</strong> · ' + dir + '</p>';
+      }
+      if (btn) {
+        btn.disabled = st.count === 0;
+        btn.textContent = 'Liquidar seleccionados' + (st.count ? ' (' + st.count + ')' : '');
+      }
+    }
     var items = pending.map(function (s, i) {
       var c = rows[i];
       var dateLabel = esc(s.shift_date) + ((s.exit_date && s.exit_date !== s.shift_date) ? ' → ' + esc(s.exit_date) : '');
-      var head = '<p><strong>' + dateLabel + '</strong>' + (s.taxi_identifier ? ' · ' + esc(s.taxi_identifier) : '') + '</p>';
+      var head = '<p><label><input type="checkbox" class="liq-day-check" value="' + s.id + '"> <strong>' + dateLabel + '</strong></label>' + (s.taxi_identifier ? ' · ' + esc(s.taxi_identifier) : '') + '</p>';
       if (!c) {
-        return '<div class="card">' + head + '<p class="muted">Entrada: ' + esc(s.entry_time) + ' · ' + esc(s.entry_km) + ' km — Salida: ' + esc(s.exit_time) + ' · ' + esc(s.exit_km) + ' km</p></div>';
+        return '<div class="card">' + head + '<p class="muted">Entrada: ' + esc(s.entry_time) + ' · ' + esc(s.entry_km) + ' km — Salida: ' + esc(s.exit_time) + ' · ' + esc(s.exit_km) + ' km</p><p class="muted">Sin cuenta para este día.</p></div>';
       }
       return '<div class="card">' + head +
         '<p>Viajes: ' + esc(c.trips_count) + ' · Total recaudado: <strong>' + money(c.total_collected) + '</strong></p>' +
@@ -2114,18 +2172,58 @@
         (c.km_driven !== null && c.km_driven !== undefined ? '<p class="muted">Km recorridos: ' + esc(c.km_driven) + ' km</p>' : '') +
         '</div>';
     }).join('');
-    var btn = (pending.length > 0)
-      ? '<button type="button" data-settle-balance="' + driverId + '" data-driver-name="' + esc(driverName) + '" data-balance="' + balance + '" data-pending="' + pending.length + '" data-verb="Liquidar">Liquidar</button>'
+    var btnAll = (pending.length > 0)
+      ? '<button type="button" data-settle-balance="' + driverId + '" data-driver-name="' + esc(driverName) + '" data-balance="' + balance + '" data-pending="' + pending.length + '" data-verb="Liquidar">Liquidar todo</button>'
+      : '';
+    var btnSelected = (pending.length > 0)
+      ? '<button type="button" id="liq-settle-selected" disabled>Liquidar seleccionados</button>'
       : '';
     contentEl.innerHTML = '<h2>Liquidación · ' + esc(driverName) + '</h2>' +
       '<p><button type="button" id="liq-detalle-volver">← Volver a Liquidación</button></p>' +
       '<p class="big-number">' + money(Math.abs(balance)) + '</p><p>' + direction + '</p>' +
       '<p class="muted">' + (pending.length === 0 ? 'Sin cierres pendientes.' : (pending.length === 1 ? '1 cierre pendiente:' : pending.length + ' cierres pendientes:')) + '</p>' +
-      items + btn;
+      '<div id="liq-selected-total"></div>' +
+      items + '<p>' + btnSelected + ' ' + btnAll + '</p>';
     document.getElementById('liq-detalle-volver').addEventListener('click', function () { renderLiquidacion(); });
     contentEl.querySelectorAll('[data-settle-balance]').forEach(function (b) {
       b.addEventListener('click', function () { settleBalance(b, renderLiquidacion); });
     });
+    contentEl.querySelectorAll('.liq-day-check').forEach(function (cb) {
+      cb.addEventListener('change', renderSelectedTotal);
+    });
+    var settleSelectedBtn = document.getElementById('liq-settle-selected');
+    if (settleSelectedBtn) settleSelectedBtn.addEventListener('click', async function () {
+      var checkedIds = [];
+      contentEl.querySelectorAll('.liq-day-check:checked').forEach(function (cb) { checkedIds.push(Number(cb.value)); });
+      if (!checkedIds.length) return;
+      settleSelectedBtn.disabled = true;
+      settleSelectedBtn.textContent = 'Liquidando…';
+      var ok = 0;
+      var failed = [];
+      for (var k = 0; k < pending.length; k++) {
+        var s = pending[k];
+        if (checkedIds.indexOf(s.id) === -1) continue;
+        var c = rows[k];
+        if (!c) {
+          try {
+            var r = await api('/api/day-close?shift_id=' + encodeURIComponent(s.id));
+            c = (r && r[0]) ? r[0] : null;
+          } catch (e) { c = null; }
+        }
+        if (!c) { failed.push(s.shift_date + ': sin cuenta'); continue; }
+        var raw = roundMoney(Number(c.handover_cash) || 0);
+        var state = raw > 0 ? 'recibido' : 'pagado';
+        if (raw === 0) state = 'recibido';
+        try {
+          await api('/api/shifts', 'POST', { action: 'settle', shift_id: s.id, settlement: state });
+          ok++;
+        } catch (e) { failed.push(s.shift_date + ': ' + e.message); }
+      }
+      if (failed.length) showMessage('Se liquidaron ' + ok + ' día(s). Fallaron: ' + failed.join(' · '), 'error');
+      else showMessage('Se liquidaron ' + ok + ' día(s) de ' + driverName + '.', 'ok');
+      renderLiquidacion();
+    });
+    renderSelectedTotal();
   }
 
   // ---------- Resumen (página principal del admin) ----------
